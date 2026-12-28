@@ -13,6 +13,7 @@ use crate::{app_data, transactions::Transaction};
 use super::{whitelist, GMAEntry, GMAError, GMAFile, GMAMetadata, GMAReader};
 
 use lazy_static::lazy_static;
+use parking_lot::Mutex;
 use rayon::{
 	iter::{IntoParallelRefIterator, ParallelIterator},
 	ThreadPool,
@@ -260,14 +261,14 @@ impl ExtractGMAImmut for GMAFile {
 
 			let entries = self.entries.as_ref().unwrap();
 			let entries_len_f = entries.len() as f64;
-			let entries_len_i = entries.len();
 
 			self.read()?; // Don't waste time with the threads if the file fails to open
 
 			let i = AtomicUsize::new(0);
+			let failed: Mutex<Option<(PathBuf, GMAError)>> = Mutex::new(None);
 
 			let finished = |mut dest_path: PathBuf| {
-				if i.fetch_add(1, Ordering::AcqRel) > entries_len_i || transaction.aborted() {
+				if transaction.aborted() {
 					return;
 				}
 
@@ -303,25 +304,31 @@ impl ExtractGMAImmut for GMAFile {
 						if !final_path.starts_with(&dest_path) {
 							transaction.error("Illegal path", entry_path.clone());
 						} else {
-							// FIXME count errors, check if errors == number of entries, return an error instead of finished
-							ignore! { GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) };
+							// Keep going so that one bad file doesn't stop the rest from being extracted
+							if let Err(error) = GMAFile::stream_entry_bytes(&mut handle, entries_start, &final_path, entry) {
+								eprintln!("Failed to extract {}: {}", final_path.display(), error);
+								failed.lock().get_or_insert((final_path, error));
+							}
 						}
 
 						let i = i.fetch_add(1, Ordering::AcqRel) + 1;
 						transaction.progress((i as f64) / entries_len_f);
-
-						if i == entries_len_i {
-							(finished)(dest_path.to_owned());
-						}
 					} else {
 						transaction.error("ERR_WHITELIST", entry_path.clone()); // TODO
 					}
 
 					Ok(())
 				})
-				.map(|_| {
+				.and_then(|_| {
+					if let Some((path, error)) = failed.into_inner() {
+						if !transaction.aborted() {
+							transaction.error("ERR_PATH_IO_ERROR", path);
+						}
+						return Err(error);
+					}
+
 					(finished)(dest_path.to_owned());
-					dest_path
+					Ok(dest_path)
 				})
 		});
 
