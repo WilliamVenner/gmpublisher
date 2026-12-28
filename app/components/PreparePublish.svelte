@@ -215,15 +215,6 @@
 	function isFormValid() {
 		if (pathValue.length === 0 || pathFailMessage !== null) return false;
 
-		let chosenAddonTag = false;
-		for (let i = 0; i < chosenAddonTags.length; i++) {
-			if (chosenAddonTags[i] !== null) {
-				chosenAddonTag = true;
-				break;
-			}
-		}
-		if (!chosenAddonTag) return false;
-
 		if (titleInput.value.trim().length === 0) return false;
 
 		if (addonTypeInput.value === 'default') return false;
@@ -405,7 +396,7 @@
 			{/each}
 		</select>
 
-		<div id="addon-tags" on:blur={checkForm} on:change={checkForm} bind:this={tagChoiceContainer}>
+		<div id="addon-tags" bind:this={tagChoiceContainer}>
 			<select on:change={tagChosen} class="tag-choice" value={chosenAddonTags[0] ?? 'default'}>
 				<option value="default">{$_('tag_1')}</option>
 				{#each addonTags as tag}
